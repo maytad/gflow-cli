@@ -565,6 +565,14 @@ def _existing(path: Path) -> Path | None:
     resolved = path.resolve()
     if not resolved.exists() or str(resolved) != os.path.normpath(path):
         return None
+    # On case-insensitive APFS, resolve() preserves the caller's casing. Check
+    # the actual directory entries before turning a typo into a GitHub URL.
+    if sys.platform == "darwin" and resolved.is_relative_to(_REPO):
+        current = resolved
+        while current != _REPO:
+            if current.name not in os.listdir(current.parent):
+                return None
+            current = current.parent
     return resolved
 
 
