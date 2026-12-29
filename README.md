@@ -6,7 +6,7 @@
 
 # gflow (gflow-cli): Google Flow MCP server and CLI (Veo 3.1, Omni, Nano Banana)
 
-> **Fork branch, based on upstream v0.124.0.** See [Character Mode](docs/CHARACTER.md) for `--raw-body-prompt` and `--require-nano2`. These opt-in checks are specific to this source tree, not the PyPI release. Use a pinned commit and verify both flags in `gflow character create --help --json`; the upstream version number alone is not a capability check. No live verification yet.
+> **Fork branch, based on upstream v0.124.0.** See [Character Mode](docs/CHARACTER.md) for `--raw-body-prompt`, `--model nano3` and the older `--require-nano2`. These opt-in checks are specific to this source tree, not the PyPI release. Use a pinned commit and verify both flags in `gflow character create --help --json`; the upstream version number alone is not a capability check. No live verification yet.
 
 **English** | [简体中文](https://github.com/ffroliva/gflow-cli/blob/main/README.zh-CN.md) | [Türkçe](https://github.com/ffroliva/gflow-cli/blob/develop/README.tr.md) | [Português (Brasil)](https://github.com/ffroliva/gflow-cli/blob/main/README.pt-BR.md) | [日本語](https://github.com/ffroliva/gflow-cli/blob/develop/README.ja.md) · **[Documentation](https://ffroliva.github.io/gflow-cli/docs/)**
 

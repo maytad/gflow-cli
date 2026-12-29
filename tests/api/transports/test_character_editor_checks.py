@@ -36,9 +36,10 @@ async def test_editor_rejects_ambiguous_boxes_and_opaque_nodes(page: Page, dupli
         await verify_editor_text(page, editor.PROMPT_BOX, "coat")
 
 
+@pytest.mark.parametrize("nano3", [True, False])
 @pytest.mark.parametrize("drift", [True, False])
 async def test_raw_click_waits_for_enablement_before_final_check(
-    page: Page, monkeypatch: pytest.MonkeyPatch, drift: bool
+    page: Page, monkeypatch: pytest.MonkeyPatch, drift: bool, nano3: bool
 ) -> None:
     await page.set_content(
         _BOX
@@ -80,11 +81,14 @@ async def test_raw_click_waits_for_enablement_before_final_check(
         return {}
 
     monkeypatch.setattr(editor, "_rpc_replies", local_click)
-    policy = CharacterEditorPolicy(raw_body_prompt=True, require_nano2=True)
+    policy = CharacterEditorPolicy(
+        raw_body_prompt=True, require_nano2=not nano3, require_nano3=nano3
+    )
     if drift:
         with pytest.raises(UiSelectorDriftError):
             await editor._generate(page, "ผ้ากันเปื้อน", (), policy=policy)  # noqa: SLF001
     else:
         await editor._generate(page, "ผ้ากันเปื้อน", (), policy=policy)  # noqa: SLF001
     assert await page.evaluate("window.sent") is not drift
-    assert await page.locator("#model").inner_text() == "🍌 Nano Banana 2.1"
+    expected = "🍌 Nano Banana 3 arrow_drop_down" if nano3 else "🍌 Nano Banana 2.1"
+    assert await page.locator("#model").inner_text() == expected

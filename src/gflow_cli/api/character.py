@@ -201,12 +201,18 @@ class CharacterEditorPolicy:
 
     raw_body_prompt: bool = False
     require_nano2: bool = False
+    require_nano3: bool = False
 
     def validate(
         self, face: str | None, body: str | None, formatting: bool, *, labs: bool = False
     ) -> None:
         if self.raw_body_prompt and (not (body or "").strip() or formatting):
             raise ValueError("--raw-body-prompt needs --body-prompt and forbids --format-prompt")
+        if self.require_nano3:
+            if self.require_nano2:
+                raise ValueError("--model nano3 conflicts with --require-nano2")
+            if labs or not (face or "").strip():
+                raise ValueError("--model nano3 requires --face-prompt on flow.google.com")
         if (self.raw_body_prompt or self.require_nano2) and (labs or not (face or "").strip()):
             raise ValueError(
                 "--raw-body-prompt and --require-nano2 require --face-prompt on flow.google.com"

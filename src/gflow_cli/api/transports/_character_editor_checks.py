@@ -39,8 +39,10 @@ async def verify_editor_text(page: Page, selector: str, prompt: str) -> None:
         )
 
 
-async def verify_nano2(page: Page, *, select: bool) -> None:
+async def verify_editor_model(page: Page, *, nano3: bool, select: bool) -> None:
     """Correct a known reset only before typing; never change settings at submit."""
+    target, other = ("3", "2.1") if nano3 else ("2.1", "3")
+    label = f"Nano Banana {target}"
     controls = page.locator('button:visible, [role="button"]:visible').filter(
         has_text=re.compile("Nano Banana", re.I)
     )
@@ -49,18 +51,18 @@ async def verify_nano2(page: Page, *, select: bool) -> None:
     if (
         select
         and len(labels) == 1
-        and re.fullmatch(r"🍌 Nano Banana 3\s+arrow_drop_down", labels[0].strip())
+        and re.fullmatch(rf"🍌 Nano Banana {re.escape(other)}\s+arrow_drop_down", labels[0].strip())
     ):
         button = page.get_by_role("button", name="Select model family", exact=True)
         await button.click(timeout=5_000)
         menu = page.get_by_role("menu")
-        await menu.get_by_text("🍌 Nano Banana 2.1", exact=True).click(timeout=5_000)
+        await menu.get_by_text(f"🍌 {label}", exact=True).click(timeout=5_000)
         await menu.wait_for(state="hidden", timeout=5_000)
-        await button.filter(has_text="Nano Banana 2.1").wait_for(state="visible", timeout=5_000)
+        await button.filter(has_text=label).wait_for(state="visible", timeout=5_000)
         labels = await controls.all_inner_texts()
     if len(labels) != 1 or not re.fullmatch(
-        r"(?:🍌\s*)?Nano Banana 2\.1(?:\s+arrow_drop_down)?", labels[0].strip()
+        rf"(?:🍌\s*)?{re.escape(label)}(?:\s+arrow_drop_down)?", labels[0].strip()
     ):
         raise UiSelectorDriftError(
-            detail="Cannot verify Nano Banana 2.1; generation stopped before click."
+            detail=f"Cannot verify {label}; generation stopped before click."
         )

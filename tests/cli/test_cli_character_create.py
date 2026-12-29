@@ -948,7 +948,8 @@ def test_raw_conflicts_do_not_create(tmp_path: Path, args: list[str], host: str)
     labs.assert_not_awaited()
 
 
-def test_raw_receipt_crosses_cli_service_and_client(tmp_path: Path) -> None:
+@pytest.mark.parametrize("nano3", [True, False])
+def test_raw_receipt_crosses_cli_service_and_client(tmp_path: Path, nano3: bool) -> None:
     from gflow_cli.api.client import FlowApiClient
     from gflow_cli.api.transports import migrated_character as mc
     from gflow_cli.cli import main
@@ -986,18 +987,34 @@ def test_raw_receipt_crosses_cli_service_and_client(tmp_path: Path) -> None:
                 "--body-prompt",
                 body,
                 "--raw-body-prompt",
-                "--require-nano2",
+                *(["--model", "nano3"] if nano3 else ["--require-nano2"]),
                 "--json",
             ],
         )
     assert out.exit_code == 0, out.output
     opts = transport.await_args.kwargs
-    assert opts["raw_body_prompt"] and opts["require_nano2"] and not opts["format_prompt"]
+    assert opts["raw_body_prompt"] and not opts["format_prompt"]
+    assert opts["require_nano2"] is not nano3
+    assert opts["require_nano3"] is nano3
     assert (opts["face_prompt"], opts["body_prompt"]) == (face, body)
     receipt = json.loads(out.stdout)["character"]
     assert receipt["editor_prompt_sha256"] == list(digests)
     assert receipt["workflow_ids"] == ["w1", "w2"]
     assert face not in out.stdout and "green coat" not in out.stdout
+
+
+@pytest.mark.parametrize("labs", [True, False])
+def test_nano3_rejects_labs_or_conflicting_editor_policy(tmp_path: Path, labs: bool) -> None:
+    out, prompts, saga = _invoke_prompts(
+        tmp_path,
+        "--model",
+        "nano3",
+        *([] if labs else ["--require-nano2"]),
+        flow_host="labs.google" if labs else "flow.google.com",
+    )
+    assert out.exit_code == 2  # type: ignore[attr-defined]
+    prompts.assert_not_awaited()
+    saga.assert_not_awaited()
 
 
 def test_labs_pinned_keeps_the_labs_saga(tmp_path: Path) -> None:

@@ -255,7 +255,7 @@ async def test_generates_from_prompts_with_a_canonical_voice(
             voice="aoede",
             format_prompt=not raw,
             raw_body_prompt=raw,
-            require_nano2=raw,
+            require_nano3=raw,
             locale="pt-BR",
         )
     assert result["status"] == "ok"
@@ -268,7 +268,8 @@ async def test_generates_from_prompts_with_a_canonical_voice(
     )
     assert kwargs["format_prompt"] is not raw
     assert kwargs["raw_body_prompt"] is raw
-    assert kwargs["require_nano2"] is raw
+    assert kwargs["require_nano3"] is raw
+    assert not kwargs["require_nano2"]
     assert kwargs["locale"] == "pt-BR"
 
 
@@ -282,6 +283,8 @@ async def test_generates_from_prompts_with_a_canonical_voice(
         {"image": "f.jpg", "body_prompt": "red coat"},
         {"face_prompt": "face", "raw_body_prompt": True},
         {"image": "f.jpg", "require_nano2": True},
+        {"image": "f.jpg", "require_nano3": True},
+        {"face_prompt": "face", "require_nano2": True, "require_nano3": True},
         {
             "face_prompt": "face",
             "body_prompt": "body",

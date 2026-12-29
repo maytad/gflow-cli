@@ -155,10 +155,13 @@ def _one_file(ctx: click.Context, param: click.Parameter, value: tuple[Path, ...
 @click.option("--personality", default=None, help="Personality notes for the character.")
 @click.option(
     "--model",
-    type=ModelChoice(("nano2",), ("nanopro",), case_sensitive=False),
+    type=ModelChoice(("nano2", "nano3"), ("nanopro",), case_sensitive=False),
     default="nano2",
     show_default=True,
-    help=("Character model. On flow.google.com the editor's selected model is used."),
+    help=(
+        "On flow.google.com nano3 strictly selects Nano Banana 3 for each generated slot; "
+        "by default the editor's selected model is used."
+    ),
 )
 @click.option(
     "--format-prompt",
@@ -221,7 +224,7 @@ def create(
         raise click.BadParameter(str(exc), param_hint="--locale") from exc
     _check_create_sources(face_prompt, image, body_image, body_prompt, format_prompt, locale)
     settings = get_settings()
-    policy = CharacterEditorPolicy(raw_body_prompt, require_nano2)
+    policy = CharacterEditorPolicy(raw_body_prompt, require_nano2, require_nano3=model == "nano3")
     try:
         policy.validate(
             face_prompt, body_prompt, format_prompt, labs=settings.flow_host == "labs.google"
@@ -456,6 +459,7 @@ async def _run_create_from_prompts(
                 locale=locale,
                 raw_body_prompt=policy.raw_body_prompt,
                 require_nano2=policy.require_nano2,
+                require_nano3=policy.require_nano3,
             )
         finally:
             recorder.close()

@@ -49,7 +49,10 @@ from gflow_cli.api.image import Model as ImageModel
 from gflow_cli.api.refusal import quota_restate_hint
 from gflow_cli.api.submit_policy import mark_possibly_billed
 from gflow_cli.api.transports import migrated_composer
-from gflow_cli.api.transports._character_editor_checks import verify_editor_text, verify_nano2
+from gflow_cli.api.transports._character_editor_checks import (
+    verify_editor_model,
+    verify_editor_text,
+)
 from gflow_cli.api.transports._common import (
     flow_host_kind,
     raise_if_known_landing,
@@ -1532,8 +1535,9 @@ async def _generate(
     and click generate; return the replies collected."""
     box = page.locator(PROMPT_BOX).first
     await box.wait_for(state="visible", timeout=30_000)
-    if policy.require_nano2:
-        await verify_nano2(page, select=True)
+    strict_model = policy.require_nano2 or policy.require_nano3
+    if strict_model:
+        await verify_editor_model(page, nano3=policy.require_nano3, select=True)
     await box.click()
     await page.keyboard.press("ControlOrMeta+a")
     await page.keyboard.press("Backspace")
@@ -1549,12 +1553,12 @@ async def _generate(
 
     async def click() -> None:
         button = page.locator(GENERATE_BUTTON).first
-        if policy.raw_body_prompt or policy.require_nano2:
+        if policy.raw_body_prompt or strict_model:
             # Wait out a disabled/loading button BEFORE reading the final editor state.
             # Playwright's trial does not dispatch a click.
             await button.click(trial=True, timeout=15_000)
-        if policy.require_nano2:
-            await verify_nano2(page, select=False)
+        if strict_model:
+            await verify_editor_model(page, nano3=policy.require_nano3, select=False)
         if policy.raw_body_prompt:
             await verify_editor_text(page, PROMPT_BOX, prompt)
         await button.click()
@@ -1757,10 +1761,11 @@ async def create_from_prompts(
     locale: str | None = None,
     raw_body_prompt: bool = False,
     require_nano2: bool = False,
+    require_nano3: bool = False,
 ) -> CreatedCharacter:
     """Generate a character from prompts through the character editor (image quota, no
     credits). The portrait generation creates it; then the name, the body, the voice."""
-    policy = CharacterEditorPolicy(raw_body_prompt, require_nano2)
+    policy = CharacterEditorPolicy(raw_body_prompt, require_nano2, require_nano3)
     try:
         policy.validate(face_prompt, body_prompt, format_prompt)
     except ValueError as exc:

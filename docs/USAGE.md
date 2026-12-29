@@ -2465,7 +2465,9 @@ Options:
   --voice NAME              Preset voice (e.g. Charon); case-insensitive,
                             validated against `gflow character voices`.
   --personality TEXT        Personality notes for the character.
-  --model [nano2]           nano2 = Nano Banana 2.                [default: nano2]
+  --model [nano2|nano3]     nano3 enforces Nano Banana 3 on flow.google.com
+                            prompt slots; incompatible with --require-nano2.
+                            By default keep the editor selection. [default: nano2]
   --format-prompt           Click Flow's in-editor Format button so Flow rewrites
                             the prompt before submit (generated images only;
                             slower, best-effort).

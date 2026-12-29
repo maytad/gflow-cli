@@ -118,7 +118,7 @@ def _check_inputs(
         "gflow deletes nothing. For prompts, format_prompt asks Flow to rewrite each "
         "prompt before generation and locale selects the editor language. raw_body_prompt "
         "takes a complete body_prompt, verifies both prompts verbatim and forbids format_prompt. "
-        "require_nano2 selects and checks Nano Banana 2.1 per slot. With "
+        "require_nano3 checks Nano Banana 3 per slot; require_nano2 instead checks 2.1. With "
         "GFLOW_CLI_FLOW_HOST=labs.google set on the server, "
         "the CLI runs its labs path for a face prompt but this tool refuses (exit 11); "
         "under the default host setting a project Flow opens on labs.google is refused "
@@ -140,6 +140,7 @@ async def gflow_character_create(
     profile: str = "default",
     raw_body_prompt: bool = False,
     require_nano2: bool = False,
+    require_nano3: bool = False,
 ) -> dict[str, Any]:
     """Create a character (mirrors ``gflow character create``).
 
@@ -158,6 +159,7 @@ async def gflow_character_create(
         format_prompt: Ask Flow to rewrite each generated prompt before submission.
         raw_body_prompt: Use the full body prompt without a prefix and check both editor texts.
         require_nano2: Require Nano Banana 2.1 in the editor before each generation.
+        require_nano3: Require Nano Banana 3 per slot (CLI --model nano3), not with require_nano2.
         locale: BCP-47 language for the character editor; omitted values send no ``hl``
             parameter to flow.google.com.
         profile: gflow-cli profile name; resolves like the CLI when left as "default".
@@ -181,12 +183,13 @@ async def gflow_character_create(
         return refusal
     settings = get_settings()
     try:
-        CharacterEditorPolicy(raw_body_prompt, require_nano2).validate(
+        CharacterEditorPolicy(raw_body_prompt, require_nano2, require_nano3).validate(
             face_prompt, body_prompt, format_prompt, labs=settings.flow_host == "labs.google"
         )
     except ValueError as exc:
         return common._bad_param(  # pyright: ignore[reportPrivateUsage]
-            "Invalid Character Source", str(exc).replace("--", "").replace("-", "_")
+            "Invalid Character Source",
+            str(exc).replace("--model nano3", "require_nano3").replace("--", "").replace("-", "_"),
         )
     refusal, portrait, body = _check_inputs(project, name, image, body_image)
     if refusal is not None:
@@ -229,6 +232,7 @@ async def gflow_character_create(
                     locale=locale,
                     raw_body_prompt=raw_body_prompt,
                     require_nano2=require_nano2,
+                    require_nano3=require_nano3,
                 )
             else:
                 result = await character_create_from_files(

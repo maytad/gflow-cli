@@ -204,16 +204,19 @@ class TestCreateFromPrompts:
         assert page.submitted == ["a face"]
         assert exc.value.retryable is False and EID in str(exc.value.remediation_hint)
 
+    @pytest.mark.parametrize("want_three", [True, False])
     @pytest.mark.parametrize("blocked", [True, False])
     async def test_model_is_selected_and_checked_per_slot(
-        self, monkeypatch: pytest.MonkeyPatch, blocked: bool
+        self, monkeypatch: pytest.MonkeyPatch, blocked: bool, want_three: bool
     ) -> None:
         page = _Page()
         nano2, nano3 = ["🍌 Nano Banana 2.1 arrow_drop_down"], ["🍌 Nano Banana 3 arrow_drop_down"]
+        wrong, target = (nano2, nano3) if want_three else (nano3, nano2)
+        policy = {"require_nano3": want_three, "require_nano2": not want_three}
         controls = MagicMock()
         controls.first.wait_for = AsyncMock()
         controls.all_inner_texts = AsyncMock(
-            side_effect=[nano3, nano2, nano2, nano3, nano3 if blocked else nano2, nano2]
+            side_effect=[wrong, target, target, wrong, wrong if blocked else target, target]
         )
         button, menu = MagicMock(), MagicMock()
         button.click = AsyncMock()
@@ -234,14 +237,16 @@ class TestCreateFromPrompts:
         monkeypatch.setattr(mc, "_settled_refs", AsyncMock(return_value=(_WF, "wf-body")))
         if blocked:
             with pytest.raises(GFlowError) as exc:
-                await _create(page, body_prompt="coat", require_nano2=True)
+                await _create(page, body_prompt="coat", **policy)
             assert exc.value.retryable is False and EID in str(exc.value.remediation_hint)
             assert page.submitted == ["a face"]
         else:
-            await _create(page, body_prompt="coat", require_nano2=True)
+            await _create(page, body_prompt="coat", **policy)
             assert page.submitted == ["a face", mc.BODY_PREAMBLE + "coat"]
         assert button.click.await_count == 2
-        menu.get_by_text.assert_called_with("🍌 Nano Banana 2.1", exact=True)
+        menu.get_by_text.assert_called_with(
+            "🍌 Nano Banana 3" if want_three else "🍌 Nano Banana 2.1", exact=True
+        )
 
     @pytest.mark.parametrize(
         "last", [["Nano Banana 2 Lite"], ["Nano Banana 2.1", "Nano Banana 3"], ["Nano Banana 3"]]
