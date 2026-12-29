@@ -802,6 +802,7 @@ async def _finish_editor_create(
         voice=voice,
         image_paths=(),
         warnings=tuple(warnings),
+        prompt_sha256=created.prompt_sha256,
     )
 
 
@@ -863,6 +864,8 @@ async def character_create_from_prompts(
     personality: str | None = None,
     format_prompt: bool = False,
     locale: str | None = None,
+    raw_body_prompt: bool = False,
+    require_nano2: bool = False,
 ) -> CharacterCreateResult:
     """Generate a character from prompts on flow.google.com (#1587, #1908).
 
@@ -882,6 +885,8 @@ async def character_create_from_prompts(
         personality=personality,
         format_prompt=format_prompt,
         locale=locale,
+        raw_body_prompt=raw_body_prompt,
+        require_nano2=require_nano2,
     )
     return await _finish_editor_create(
         client,

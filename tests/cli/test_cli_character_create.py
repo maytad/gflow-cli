@@ -13,6 +13,7 @@ are made.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -920,6 +921,83 @@ def test_a_face_prompt_goes_to_the_editor_unless_labs_is_pinned(
         "red coat",
         "Aoede",
     )
+
+
+def test_raw_body_reaches_editor_unchanged(tmp_path: Path) -> None:
+    body = "  pale coat\nเข็มกลัด  "
+    out, editor, labs = _invoke_prompts(tmp_path, "--body-prompt", body, "--raw-body-prompt")
+    assert out.exit_code == 0, out.output
+    assert editor.await_args.kwargs["raw_body_prompt"] is True
+    assert editor.await_args.kwargs["body_prompt"] == body
+    labs.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("args", "host"),
+    [
+        ([], "auto"),
+        (["--body-prompt", "a", "--format-prompt"], "auto"),
+        (["--body-prompt", "a"], "labs.google"),
+    ],
+)
+def test_raw_conflicts_do_not_create(tmp_path: Path, args: list[str], host: str) -> None:
+    out, editor, labs = _invoke_prompts(tmp_path, "--raw-body-prompt", *args, flow_host=host)
+    assert out.exit_code == 2 and "--raw-body-prompt" in out.output
+    assert "No such option" not in out.output
+    editor.assert_not_awaited()
+    labs.assert_not_awaited()
+
+
+def test_raw_receipt_crosses_cli_service_and_client(tmp_path: Path) -> None:
+    from gflow_cli.api.client import FlowApiClient
+    from gflow_cli.api.transports import migrated_character as mc
+    from gflow_cli.cli import main
+
+    face, body = "Portrait เพียงคนเดียว", "Full length\n  green coat"
+    digests = tuple(hashlib.sha256(text.encode()).hexdigest() for text in (face, body))
+    result = mc.CreatedCharacter("id", ("w1", "w2"), ("m1", "m2"), prompt_sha256=digests)
+    client = MagicMock()
+    client.settings.flow_host = "flow.google.com"
+    client._checkout_page = AsyncMock()
+    client.create_character_from_prompts = FlowApiClient.create_character_from_prompts.__get__(
+        client
+    )
+    session = MagicMock()
+    session.__aenter__ = AsyncMock(return_value=client)
+    with (
+        patch(_GET_SETTINGS, return_value=client.settings),
+        patch(_RESOLVE_PROFILE, return_value="default"),
+        patch(_MAKE_PROVIDER_DIR, return_value=tmp_path),
+        patch(_CLIENT, return_value=session),
+        patch(_RECORDER_OPEN, return_value=MagicMock()),
+        patch.object(mc, "create_from_prompts", AsyncMock(return_value=result)) as transport,
+    ):
+        out = CliRunner().invoke(
+            main,
+            [
+                "character",
+                "create",
+                "--project",
+                "project",
+                "--name",
+                "Nora",
+                "--face-prompt",
+                face,
+                "--body-prompt",
+                body,
+                "--raw-body-prompt",
+                "--require-nano2",
+                "--json",
+            ],
+        )
+    assert out.exit_code == 0, out.output
+    opts = transport.await_args.kwargs
+    assert opts["raw_body_prompt"] and opts["require_nano2"] and not opts["format_prompt"]
+    assert (opts["face_prompt"], opts["body_prompt"]) == (face, body)
+    receipt = json.loads(out.stdout)["character"]
+    assert receipt["editor_prompt_sha256"] == list(digests)
+    assert receipt["workflow_ids"] == ["w1", "w2"]
+    assert face not in out.stdout and "green coat" not in out.stdout
 
 
 def test_labs_pinned_keeps_the_labs_saga(tmp_path: Path) -> None:

@@ -2453,11 +2453,15 @@ Options:
                             portrait instead of generating one
                             (flow.google.com). Nothing is generated.
   --body-image FILE         Local image for the body slot; only with --image.
-  --body-prompt TEXT        Body/outfit DESCRIPTION (not a full prompt). gflow
+  --body-prompt TEXT        Body/outfit DESCRIPTION by default. gflow
                             wraps it in a self-contained front/side/back triptych
                             instruction seeded by the generated face, so one
                             generation yields all three angles. Omit to skip the
                             body step.
+  --raw-body-prompt         Full body prompt, no prefix. Check both texts exactly;
+                            requires both prompts, forbids --format-prompt.
+  --require-nano2           Select and verify Nano Banana 2.1 on each slot.
+                            Both fork options are for flow.google.com prompts only.
   --voice NAME              Preset voice (e.g. Charon); case-insensitive,
                             validated against `gflow character voices`.
   --personality TEXT        Personality notes for the character.

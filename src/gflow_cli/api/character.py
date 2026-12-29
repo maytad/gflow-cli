@@ -22,6 +22,7 @@ __all__ = [
     "CHARACTER_MODELS",
     "Character",
     "CharacterCreateResult",
+    "CharacterEditorPolicy",
     "CharacterImageRequest",
     "CharacterNotFoundError",
     "VOICES",
@@ -195,6 +196,24 @@ class CharacterImageRequest:
 
 
 @dataclass(frozen=True)
+class CharacterEditorPolicy:
+    """Opt-in safeguards for generation on flow.google.com, never uploads or labs."""
+
+    raw_body_prompt: bool = False
+    require_nano2: bool = False
+
+    def validate(
+        self, face: str | None, body: str | None, formatting: bool, *, labs: bool = False
+    ) -> None:
+        if self.raw_body_prompt and (not (body or "").strip() or formatting):
+            raise ValueError("--raw-body-prompt needs --body-prompt and forbids --format-prompt")
+        if (self.raw_body_prompt or self.require_nano2) and (labs or not (face or "").strip()):
+            raise ValueError(
+                "--raw-body-prompt and --require-nano2 require --face-prompt on flow.google.com"
+            )
+
+
+@dataclass(frozen=True)
 class CharacterCreateResult:
     """Result DTO returned after a successful character-creation workflow completes.
 
@@ -216,6 +235,11 @@ class CharacterCreateResult:
     generated_new: bool = False
     # #1811 / #1938: per slot, ``character_media_unread`` or ``character_image_download_failed``.
     warnings: tuple[dict[str, str], ...] = ()
+    # Only for a raw pair read back exactly before each editor click, face first.
+    prompt_sha256: tuple[str, ...] = ()
+
+    def prompt_evidence(self) -> dict[str, list[str]]:
+        return {"editor_prompt_sha256": list(self.prompt_sha256)} if self.prompt_sha256 else {}
 
 
 # ---------------------------------------------------------------------------

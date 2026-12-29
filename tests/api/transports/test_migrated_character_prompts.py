@@ -8,9 +8,10 @@ by ``tests/e2e/test_character_create_from_prompts_bdd.py``.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import urlencode
 
 import pytest
@@ -55,7 +56,9 @@ class _Locator:
     def __init__(self, page: _Page, selector: str) -> None:
         self.page, self.selector, self.first = page, selector, self
 
-    async def click(self, **_: Any) -> None:
+    async def click(self, *, trial: bool = False, **_: Any) -> None:
+        if trial:
+            return
         self.page.clicks.append(self.selector)
         self.page.events.append(("click", self.selector))
         if self.selector == mc.GENERATE_BUTTON:
@@ -152,6 +155,111 @@ class TestGeneratedImage:
 
 
 class TestCreateFromPrompts:
+    async def test_raw_preflight_cannot_be_bypassed_by_a_direct_call(self) -> None:
+        page = _Page()
+        with pytest.raises(ConfigurationError):
+            await _create(page, body_prompt="coat", raw_body_prompt=True, format_prompt=True)
+        assert page.events == []
+
+    async def test_raw_pair_is_verified_without_wrapping_or_reformatting(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        face, body = "a face", " คนเดียว  เสื้อสีครีม\n草色のエプロン "
+        page = _Page()
+        face_reply = {"C4BZMd": _create_reply(), "ogiZ0b": _generate_reply()}
+        body_reply = {"ogiZ0b": _generate_reply("m-body", "wf-body")}
+        monkeypatch.setattr(mc, "_rpc_replies", _replies(face_reply, body_reply))
+        monkeypatch.setattr(mc, "patch_character", _nothing)
+        monkeypatch.setattr(mc, "_settled_refs", AsyncMock(return_value=(_WF, "wf-body")))
+        monkeypatch.setattr(page, "evaluate", AsyncMock(side_effect=[face, body]))
+        created = await _create(page, body_prompt=body, raw_body_prompt=True)
+        assert page.submitted == [face, body]
+        assert created.workflow_ids == (_WF, "wf-body")
+        assert created.prompt_sha256 == tuple(
+            hashlib.sha256(s.encode()).hexdigest() for s in (face, body)
+        )
+
+    @pytest.mark.parametrize("held", [None, "a  face", "a face\u200b", "private replacement"])
+    async def test_raw_mismatch_stops_before_face(
+        self, monkeypatch: pytest.MonkeyPatch, held: str | None
+    ) -> None:
+        page = _Page()
+        monkeypatch.setattr(mc, "_rpc_replies", _replies({}))
+        monkeypatch.setattr(page, "evaluate", AsyncMock(return_value=held))
+        with pytest.raises(GFlowError) as exc:
+            await _create(page, body_prompt="coat", raw_body_prompt=True)
+        assert not page.submitted and exc.value.charged == "no"
+        assert "private replacement" not in str(exc.value)
+
+    async def test_raw_body_drift_preserves_created_entity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        page = _Page()
+        face = {"C4BZMd": _create_reply(), "ogiZ0b": _generate_reply()}
+        monkeypatch.setattr(mc, "_rpc_replies", _replies(face, {}))
+        monkeypatch.setattr(mc, "patch_character", _nothing)
+        monkeypatch.setattr(page, "evaluate", AsyncMock(side_effect=["a face", "coat "]))
+        with pytest.raises(GFlowError) as exc:
+            await _create(page, body_prompt="coat", raw_body_prompt=True)
+        assert page.submitted == ["a face"]
+        assert exc.value.retryable is False and EID in str(exc.value.remediation_hint)
+
+    @pytest.mark.parametrize("blocked", [True, False])
+    async def test_model_is_selected_and_checked_per_slot(
+        self, monkeypatch: pytest.MonkeyPatch, blocked: bool
+    ) -> None:
+        page = _Page()
+        nano2, nano3 = ["🍌 Nano Banana 2.1 arrow_drop_down"], ["🍌 Nano Banana 3 arrow_drop_down"]
+        controls = MagicMock()
+        controls.first.wait_for = AsyncMock()
+        controls.all_inner_texts = AsyncMock(
+            side_effect=[nano3, nano2, nano2, nano3, nano3 if blocked else nano2, nano2]
+        )
+        button, menu = MagicMock(), MagicMock()
+        button.click = AsyncMock()
+        menu.get_by_text.return_value.click = AsyncMock()
+        menu.wait_for = AsyncMock()
+        button.filter.return_value.wait_for = AsyncMock()
+        monkeypatch.setattr(
+            page,
+            "get_by_role",
+            lambda role, **kw: button if role == "button" else menu,
+            raising=False,
+        )
+        monkeypatch.setattr(_Locator, "filter", lambda self, **kw: controls, raising=False)
+        face = {"C4BZMd": _create_reply(), "ogiZ0b": _generate_reply()}
+        body = {"ogiZ0b": _generate_reply("m-body", "wf-body")}
+        monkeypatch.setattr(mc, "_rpc_replies", _replies(face, body))
+        monkeypatch.setattr(mc, "patch_character", _nothing)
+        monkeypatch.setattr(mc, "_settled_refs", AsyncMock(return_value=(_WF, "wf-body")))
+        if blocked:
+            with pytest.raises(GFlowError) as exc:
+                await _create(page, body_prompt="coat", require_nano2=True)
+            assert exc.value.retryable is False and EID in str(exc.value.remediation_hint)
+            assert page.submitted == ["a face"]
+        else:
+            await _create(page, body_prompt="coat", require_nano2=True)
+            assert page.submitted == ["a face", mc.BODY_PREAMBLE + "coat"]
+        assert button.click.await_count == 2
+        menu.get_by_text.assert_called_with("🍌 Nano Banana 2.1", exact=True)
+
+    @pytest.mark.parametrize(
+        "last", [["Nano Banana 2 Lite"], ["Nano Banana 2.1", "Nano Banana 3"], ["Nano Banana 3"]]
+    )
+    async def test_model_drift_after_typing_stops_before_click(
+        self, monkeypatch: pytest.MonkeyPatch, last: list[str]
+    ) -> None:
+        page = _Page()
+        controls = MagicMock()
+        controls.first.wait_for = AsyncMock()
+        controls.all_inner_texts = AsyncMock(side_effect=[["Nano Banana 2.1"], last])
+        monkeypatch.setattr(_Locator, "filter", lambda self, **kw: controls, raising=False)
+        monkeypatch.setattr(mc, "_rpc_replies", _replies({}))
+        with pytest.raises(UiSelectorDriftError) as exc:
+            await _create(page, require_nano2=True)
+        assert page.typed == ["a face"] and not page.submitted
+        assert exc.value.charged == "no"
+
     async def test_explicit_locale_is_encoded_in_draft_route(self) -> None:
         page = _Page()
 

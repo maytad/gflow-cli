@@ -13,7 +13,7 @@ from typing import Any, cast
 
 import structlog
 
-from gflow_cli.api.character import VOICES, canonical_voice
+from gflow_cli.api.character import VOICES, CharacterEditorPolicy, canonical_voice
 from gflow_cli.api.client import FlowApiClient
 from gflow_cli.api.transports.migrated_character import validate_character_locale
 from gflow_cli.config import get_settings
@@ -116,7 +116,9 @@ def _check_inputs(
         "character's entity_id in remediation_hint when known, otherwise says one may "
         "exist, and is not retryable: check gflow_character_list before calling again. "
         "gflow deletes nothing. For prompts, format_prompt asks Flow to rewrite each "
-        "prompt before generation and locale selects the editor language. With "
+        "prompt before generation and locale selects the editor language. raw_body_prompt "
+        "takes a complete body_prompt, verifies both prompts verbatim and forbids format_prompt. "
+        "require_nano2 selects and checks Nano Banana 2.1 per slot. With "
         "GFLOW_CLI_FLOW_HOST=labs.google set on the server, "
         "the CLI runs its labs path for a face prompt but this tool refuses (exit 11); "
         "under the default host setting a project Flow opens on labs.google is refused "
@@ -136,6 +138,8 @@ async def gflow_character_create(
     format_prompt: bool = False,
     locale: str | None = None,
     profile: str = "default",
+    raw_body_prompt: bool = False,
+    require_nano2: bool = False,
 ) -> dict[str, Any]:
     """Create a character (mirrors ``gflow character create``).
 
@@ -152,6 +156,8 @@ async def gflow_character_create(
         voice: Preset voice name, case-insensitive (see gflow_character_voices).
         personality: Personality notes.
         format_prompt: Ask Flow to rewrite each generated prompt before submission.
+        raw_body_prompt: Use the full body prompt without a prefix and check both editor texts.
+        require_nano2: Require Nano Banana 2.1 in the editor before each generation.
         locale: BCP-47 language for the character editor; omitted values send no ``hl``
             parameter to flow.google.com.
         profile: gflow-cli profile name; resolves like the CLI when left as "default".
@@ -173,6 +179,15 @@ async def gflow_character_create(
         )
     ) is not None:
         return refusal
+    settings = get_settings()
+    try:
+        CharacterEditorPolicy(raw_body_prompt, require_nano2).validate(
+            face_prompt, body_prompt, format_prompt, labs=settings.flow_host == "labs.google"
+        )
+    except ValueError as exc:
+        return common._bad_param(  # pyright: ignore[reportPrivateUsage]
+            "Invalid Character Source", str(exc).replace("--", "").replace("-", "_")
+        )
     refusal, portrait, body = _check_inputs(project, name, image, body_image)
     if refusal is not None:
         return refusal
@@ -191,7 +206,6 @@ async def gflow_character_create(
     resolved = common._resolve_and_validate_profile(profile)  # pyright: ignore[reportPrivateUsage]
     if isinstance(resolved, dict):
         return resolved
-    settings = get_settings()
     profile_dir = settings.profile_subdir(resolved)
     async with (
         common._profile_lock(resolved),  # pyright: ignore[reportPrivateUsage]
@@ -213,6 +227,8 @@ async def gflow_character_create(
                     personality=personality,
                     format_prompt=format_prompt,
                     locale=locale,
+                    raw_body_prompt=raw_body_prompt,
+                    require_nano2=require_nano2,
                 )
             else:
                 result = await character_create_from_files(
@@ -238,6 +254,7 @@ async def gflow_character_create(
             "voice": result.voice,
             "workflow_ids": list(result.workflow_ids),
             "primary_media_ids": list(result.primary_media_ids),
+            **result.prompt_evidence(),
         },
         **({"warnings": list(result.warnings)} if result.warnings else {}),
     }

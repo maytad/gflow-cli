@@ -22,6 +22,7 @@ from gflow_cli.api.character import (
     VOICES,
     Character,
     CharacterCreateResult,
+    CharacterEditorPolicy,
     CharacterImageRequest,
     canonical_voice,
 )
@@ -130,8 +131,21 @@ def _one_file(ctx: click.Context, param: click.Parameter, value: tuple[Path, ...
         "Body/clothing DESCRIPTION (optional). gflow wraps it in a "
         "self-contained front/side/back triptych instruction and seeds it with "
         "the generated face, so one generation yields all three angles. This is "
-        "a description of the body and outfit, not a full prompt."
+        "a description of the body and outfit unless --raw-body-prompt is set."
     ),
+)
+@click.option(
+    "--raw-body-prompt",
+    is_flag=True,
+    help=(
+        "Use a complete --body-prompt without a prefix. Verify each prompt exactly before "
+        "its click. Incompatible with --format-prompt. Only on flow.google.com."
+    ),
+)
+@click.option(
+    "--require-nano2",
+    is_flag=True,
+    help="Select and verify Nano Banana 2.1 per generated slot on flow.google.com or stop.",
 )
 @click.option(
     "--voice",
@@ -177,6 +191,8 @@ def create(
     image: Path | None,
     body_image: Path | None,
     body_prompt: str | None,
+    raw_body_prompt: bool,
+    require_nano2: bool,
     voice: str | None,
     personality: str | None,
     model: str,
@@ -204,10 +220,17 @@ def create(
     except ValueError as exc:
         raise click.BadParameter(str(exc), param_hint="--locale") from exc
     _check_create_sources(face_prompt, image, body_image, body_prompt, format_prompt, locale)
+    settings = get_settings()
+    policy = CharacterEditorPolicy(raw_body_prompt, require_nano2)
+    try:
+        policy.validate(
+            face_prompt, body_prompt, format_prompt, labs=settings.flow_host == "labs.google"
+        )
+    except ValueError as exc:
+        raise click.UsageError(str(exc)) from exc
     voice = _normalize_voice(voice)
     profile_name = _resolve_profile(profile)
     pdir = _make_provider_dir(profile_name)
-    settings = get_settings()
     if image is not None:
         portrait = image
         run_with_handlers(
@@ -242,6 +265,7 @@ def create(
                 personality=personality,
                 format_prompt=format_prompt,
                 locale=locale,
+                policy=policy,
                 model=model,
                 output_format=output_format,
                 settings=settings,
@@ -408,6 +432,7 @@ async def _run_create_from_prompts(
     personality: str | None,
     format_prompt: bool,
     locale: str | None,
+    policy: CharacterEditorPolicy,
     model: str,
     output_format: str,
     settings: object,
@@ -429,6 +454,8 @@ async def _run_create_from_prompts(
                 personality=personality,
                 format_prompt=format_prompt,
                 locale=locale,
+                raw_body_prompt=policy.raw_body_prompt,
+                require_nano2=policy.require_nano2,
             )
         finally:
             recorder.close()
@@ -448,6 +475,7 @@ def _emit_created(result: CharacterCreateResult, output_format: str) -> None:
                     "primary_media_ids": list(result.primary_media_ids),
                     "voice": result.voice,
                     "image_paths": [str(p) if p is not None else None for p in result.image_paths],
+                    **result.prompt_evidence(),
                 },
                 **({"warnings": list(result.warnings)} if result.warnings else {}),
             }

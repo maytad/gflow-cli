@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -43,11 +44,12 @@ import structlog
 from playwright.async_api import Error as PlaywrightError
 
 from gflow_cli.api._engine import engine_timeout_errors
-from gflow_cli.api.character import Character, Voice, voice_from_wire
+from gflow_cli.api.character import Character, CharacterEditorPolicy, Voice, voice_from_wire
 from gflow_cli.api.image import Model as ImageModel
 from gflow_cli.api.refusal import quota_restate_hint
 from gflow_cli.api.submit_policy import mark_possibly_billed
 from gflow_cli.api.transports import migrated_composer
+from gflow_cli.api.transports._character_editor_checks import verify_editor_text, verify_nano2
 from gflow_cli.api.transports._common import (
     flow_host_kind,
     raise_if_known_landing,
@@ -452,6 +454,7 @@ class CreatedCharacter:
     workflow_ids: tuple[str, ...]
     media_ids: tuple[str, ...]
     models: tuple[str | None, ...] = ()
+    prompt_sha256: tuple[str, ...] = ()
 
 
 def created_entity(payload: object, *, project_id: str) -> str:
@@ -1407,6 +1410,7 @@ PROMPT_BOX = "flow-character-prompt-box .ProseMirror[contenteditable='true']"
 GENERATE_BUTTON = "flow-generate-icon-button button:has(mat-icon:text-is('arrow_forward'))"
 BODY_CHIP = "flow-slot-chip-button:has(mat-icon:text-is('accessibility_new')) button"
 GENERATE_TIMEOUT_S = 180.0
+_DEFAULT_POLICY = CharacterEditorPolicy()
 #: Same preamble the labs editor path sends (``_ui_common._BODY_TRIPTYCH_PREAMBLE``).
 BODY_PREAMBLE = (
     "Full-body triptych in three angles: front, side (3/4), and back. "
@@ -1522,20 +1526,39 @@ async def _generate(
     sent: set[str] | None = None,
     *,
     format_prompt: bool = False,
+    policy: CharacterEditorPolicy = _DEFAULT_POLICY,
 ) -> dict[str, Any]:
     """Replace the prompt box's text with ``prompt`` (the body slot pre-fills a template)
     and click generate; return the replies collected."""
     box = page.locator(PROMPT_BOX).first
     await box.wait_for(state="visible", timeout=30_000)
+    if policy.require_nano2:
+        await verify_nano2(page, select=True)
     await box.click()
     await page.keyboard.press("ControlOrMeta+a")
     await page.keyboard.press("Backspace")
     # insert_text, not type: a newline typed is an Enter, which would generate early.
-    await insert_prompt_text(page, prompt, selector=PROMPT_BOX, replace=True)
+    if policy.raw_body_prompt:
+        # Never normalize, retype or quote prompt content in drift diagnostics.
+        await page.keyboard.insert_text(prompt)
+    else:
+        await insert_prompt_text(page, prompt, selector=PROMPT_BOX, replace=True)
     if format_prompt:
         await page.wait_for_timeout(500)
         await PromptInputMixin().format_character_prompt(page, prompt_box=box, typed_text=prompt)
-    click = page.locator(GENERATE_BUTTON).first.click
+
+    async def click() -> None:
+        button = page.locator(GENERATE_BUTTON).first
+        if policy.raw_body_prompt or policy.require_nano2:
+            # Wait out a disabled/loading button BEFORE reading the final editor state.
+            # Playwright's trial does not dispatch a click.
+            await button.click(trial=True, timeout=15_000)
+        if policy.require_nano2:
+            await verify_nano2(page, select=False)
+        if policy.raw_body_prompt:
+            await verify_editor_text(page, PROMPT_BOX, prompt)
+        await button.click()
+
     return await _rpc_replies(
         page, rpcids, click, timeout_s=GENERATE_TIMEOUT_S, sent=sent, trigger=GENERATE_RPC
     )
@@ -1590,6 +1613,7 @@ async def _create_from_prompt(
     *,
     format_prompt: bool = False,
     locale: str | None = None,
+    policy: CharacterEditorPolicy = _DEFAULT_POLICY,
 ) -> tuple[str, Any, str | None]:
     """Create the character by generating its portrait on the draft page; return its id,
     the generation reply (``None`` when lost), and the model observed on the outgoing
@@ -1609,6 +1633,7 @@ async def _create_from_prompt(
             (CREATE_RPC, GENERATE_RPC),
             sent,
             format_prompt=format_prompt,
+            policy=policy,
         )
     except PlaywrightError as exc:
         if sent:
@@ -1645,6 +1670,7 @@ async def _generate_body(
     prompt: str,
     *,
     format_prompt: bool = False,
+    policy: CharacterEditorPolicy = _DEFAULT_POLICY,
 ) -> tuple[str, str, str | None]:
     """Generate the body into slot 1; the read-back, not the reply, proves it bound there."""
     await page.locator(BODY_CHIP).first.click()
@@ -1652,7 +1678,11 @@ async def _generate_body(
     # before then would land in the portrait's prompt.
     await page.locator(SLOT_UPLOAD).first.wait_for(state="visible", timeout=15_000)
     got = await _generate(
-        page, BODY_PREAMBLE + prompt, (GENERATE_RPC,), format_prompt=format_prompt
+        page,
+        prompt if policy.raw_body_prompt else BODY_PREAMBLE + prompt,
+        (GENERATE_RPC,),
+        format_prompt=format_prompt,
+        policy=policy,
     )
     if (refusal := _generation_refusal(got)) is not None:
         raise refusal
@@ -1681,6 +1711,8 @@ async def _fill_generated(
     format_prompt: bool = False,
     locale: str | None = None,
     portrait_model: str | None = None,
+    policy: CharacterEditorPolicy = _DEFAULT_POLICY,
+    prompt_sha256: tuple[str, ...] = (),
 ) -> CreatedCharacter:
     """Name the generated character, then generate its body and set its voice."""
     ids = generated_image(reply)
@@ -1701,6 +1733,7 @@ async def _fill_generated(
             entity_id,
             fill.body_prompt,
             format_prompt=format_prompt,
+            policy=policy,
         )
         workflows.append(wf)
         media.append(body_media)
@@ -1708,7 +1741,7 @@ async def _fill_generated(
     if fill.voice is not None:
         await patch_character(page, project_id, entity_id, voice=fill.voice)
     observed = tuple(models) if any(m is not None for m in models) else ()
-    return CreatedCharacter(entity_id, tuple(workflows), tuple(media), observed)
+    return CreatedCharacter(entity_id, tuple(workflows), tuple(media), observed, prompt_sha256)
 
 
 async def create_from_prompts(
@@ -1722,13 +1755,27 @@ async def create_from_prompts(
     voice: str | None = None,
     format_prompt: bool = False,
     locale: str | None = None,
+    raw_body_prompt: bool = False,
+    require_nano2: bool = False,
 ) -> CreatedCharacter:
     """Generate a character from prompts through the character editor (image quota, no
     credits). The portrait generation creates it; then the name, the body, the voice."""
+    policy = CharacterEditorPolicy(raw_body_prompt, require_nano2)
+    try:
+        policy.validate(face_prompt, body_prompt, format_prompt)
+    except ValueError as exc:
+        raise ConfigurationError(detail=str(exc)) from exc
+    # Expose digests only on success, after BOTH exact editor checks and bindings.
+    digests = ()
+    if raw_body_prompt and body_prompt is not None:
+        digests = tuple(
+            hashlib.sha256(text.encode()).hexdigest() for text in (face_prompt, body_prompt)
+        )
     entity_id, reply, portrait_model = await _create_from_prompt(
         page,
         project_id,
         face_prompt,
+        policy=policy,
         format_prompt=format_prompt,
         locale=locale,
     )
@@ -1744,6 +1791,8 @@ async def create_from_prompts(
             format_prompt=format_prompt,
             locale=locale,
             portrait_model=portrait_model,
+            policy=policy,
+            prompt_sha256=digests,
         ),
         entity_id=entity_id,
         name=name,

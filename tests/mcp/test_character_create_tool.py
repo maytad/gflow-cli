@@ -233,8 +233,10 @@ async def test_a_directory_is_not_an_image(tmp_path: Path) -> None:
 
 
 @pytest.mark.usefixtures("_no_rate_limit")
+@pytest.mark.parametrize("raw", [False, True])
 async def test_generates_from_prompts_with_a_canonical_voice(
     monkeypatch: pytest.MonkeyPatch,
+    raw: bool,
 ) -> None:
     monkeypatch.setattr(character_tools, "no_spend_active", lambda: False)
     service = AsyncMock(return_value=_CREATED)
@@ -251,7 +253,9 @@ async def test_generates_from_prompts_with_a_canonical_voice(
             face_prompt="a calm face",
             body_prompt="red coat",
             voice="aoede",
-            format_prompt=True,
+            format_prompt=not raw,
+            raw_body_prompt=raw,
+            require_nano2=raw,
             locale="pt-BR",
         )
     assert result["status"] == "ok"
@@ -262,7 +266,9 @@ async def test_generates_from_prompts_with_a_canonical_voice(
         "red coat",
         "Aoede",
     )
-    assert kwargs["format_prompt"] is True
+    assert kwargs["format_prompt"] is not raw
+    assert kwargs["raw_body_prompt"] is raw
+    assert kwargs["require_nano2"] is raw
     assert kwargs["locale"] == "pt-BR"
 
 
@@ -274,6 +280,14 @@ async def test_generates_from_prompts_with_a_canonical_voice(
         {"image": "f.jpg", "face_prompt": "a face"},
         {"face_prompt": "a face", "body_image": "b.jpg"},
         {"image": "f.jpg", "body_prompt": "red coat"},
+        {"face_prompt": "face", "raw_body_prompt": True},
+        {"image": "f.jpg", "require_nano2": True},
+        {
+            "face_prompt": "face",
+            "body_prompt": "body",
+            "raw_body_prompt": True,
+            "format_prompt": True,
+        },
     ],
 )
 async def test_a_source_mismatch_is_refused_before_any_browser(kwargs: dict[str, Any]) -> None:

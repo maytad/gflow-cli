@@ -2037,7 +2037,7 @@
     },
     {
       "name": "gflow_character_create",
-      "description": "Create a Flow CHARACTER, from local image files or generated from prompts. Give exactly one portrait source: `image` (a path on the machine running this MCP server; `body_image` optional; nothing generated, no credits, no image quota) or `face_prompt` (`body_prompt` optional, a body and outfit description; Flow generates the images with its selected model, spending image quota, never credits; refused under GFLOW_MCP_NO_SPEND). Drives the character editor on flow.google.com in a browser, then sets the name, personality and voice (see gflow_character_voices). A failure after the portrait request names the character's entity_id in remediation_hint when known, otherwise says one may exist, and is not retryable: check gflow_character_list before calling again. gflow deletes nothing. For prompts, format_prompt asks Flow to rewrite each prompt before generation and locale selects the editor language. With GFLOW_CLI_FLOW_HOST=labs.google set on the server, the CLI runs its labs path for a face prompt but this tool refuses (exit 11); under the default host setting a project Flow opens on labs.google is refused too.",
+      "description": "Create a Flow CHARACTER, from local image files or generated from prompts. Give exactly one portrait source: `image` (a path on the machine running this MCP server; `body_image` optional; nothing generated, no credits, no image quota) or `face_prompt` (`body_prompt` optional, a body and outfit description; Flow generates the images with its selected model, spending image quota, never credits; refused under GFLOW_MCP_NO_SPEND). Drives the character editor on flow.google.com in a browser, then sets the name, personality and voice (see gflow_character_voices). A failure after the portrait request names the character's entity_id in remediation_hint when known, otherwise says one may exist, and is not retryable: check gflow_character_list before calling again. gflow deletes nothing. For prompts, format_prompt asks Flow to rewrite each prompt before generation and locale selects the editor language. raw_body_prompt takes a complete body_prompt, verifies both prompts verbatim and forbids format_prompt. require_nano2 selects and checks Nano Banana 2.1 per slot. With GFLOW_CLI_FLOW_HOST=labs.google set on the server, the CLI runs its labs path for a face prompt but this tool refuses (exit 11); under the default host setting a project Flow opens on labs.google is refused too.",
       "inputSchema": {
         "properties": {
           "project": {
@@ -2141,6 +2141,16 @@
             "default": "default",
             "title": "Profile",
             "type": "string"
+          },
+          "raw_body_prompt": {
+            "default": false,
+            "title": "Raw Body Prompt",
+            "type": "boolean"
+          },
+          "require_nano2": {
+            "default": false,
+            "title": "Require Nano2",
+            "type": "boolean"
           }
         },
         "required": [

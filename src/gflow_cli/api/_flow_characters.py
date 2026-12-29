@@ -356,6 +356,8 @@ class CharacterSurface(MediaEditSurface):
         personality: str | None = None,
         format_prompt: bool = False,
         locale: str | None = None,
+        raw_body_prompt: bool = False,
+        require_nano2: bool = False,
     ) -> CreatedCharacter:
         """Generate a character from prompts on flow.google.com's character editor (#1587).
 
@@ -379,6 +381,8 @@ class CharacterSurface(MediaEditSurface):
                 voice=voice,
                 format_prompt=format_prompt,
                 locale=locale,
+                raw_body_prompt=raw_body_prompt,
+                require_nano2=require_nano2,
             )
         finally:
             self._checkin_page(page)
